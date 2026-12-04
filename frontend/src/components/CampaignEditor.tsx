@@ -22,6 +22,7 @@ import { HelpTip } from './ui/Tooltip';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { StepIndicator } from './ui/StepIndicator';
 import { PublishModal } from './PublishModal';
+import { ImageCropper } from './ui/ImageCropper';
 import { getErrorMessage } from '../lib/errors';
 
 const ICON_LIBRARY = [
@@ -113,6 +114,7 @@ export default function CampaignEditor() {
   const [hintDismissed, setHintDismissed] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
   const [hotspotToDelete, setHotspotToDelete] = useState<Hotspot | null>(null);
+  const [cropTarget, setCropTarget] = useState<{ file: File; hotspotId: string | number } | null>(null);
   const [stagePos, setStagePos] = useState({ x: 0, y: 0 });
   const stageRef = useRef<any>(null);
   const imageRef = useRef<any>(null);
@@ -374,18 +376,41 @@ export default function CampaignEditor() {
     return Boolean(saved);
   };
 
-  const handleFileChange = async (hid: string | number, field: 'imageUrl' | 'videoUrl', e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const uploadHotspotMedia = async (
+    hid: string | number,
+    field: 'imageUrl' | 'videoUrl',
+    file: File,
+  ): Promise<boolean> => {
     try {
       setSaving(true);
       const { data } = await uploadsApi.upload(file);
       updateHotspot(hid, { [field]: data.url });
       toast.success('File uploaded', 'Remember to save or publish to keep it.');
+      return true;
     } catch (err) {
       toast.error('Upload failed', getErrorMessage(err, 'Try a smaller file or paste a URL instead.'));
+      return false;
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleFileChange = (hid: string | number, field: 'imageUrl' | 'videoUrl', e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (field === 'imageUrl') {
+      setCropTarget({ file, hotspotId: hid });
+      return;
+    }
+    void uploadHotspotMedia(hid, field, file);
+  };
+
+  const handleCroppedHotspotImage = async (file: File) => {
+    if (!cropTarget) return;
+    const uploaded = await uploadHotspotMedia(cropTarget.hotspotId, 'imageUrl', file);
+    if (!uploaded) {
+      throw new Error('Upload failed. Try a smaller file or paste a URL instead.');
     }
   };
 
@@ -1051,6 +1076,15 @@ export default function CampaignEditor() {
           if (hotspotToDelete) deleteHotspot(hotspotToDelete.id);
         }}
         onCancel={() => setHotspotToDelete(null)}
+      />
+
+      <ImageCropper
+        open={Boolean(cropTarget)}
+        file={cropTarget?.file ?? null}
+        aspect={1}
+        title="Crop image"
+        onCancel={() => setCropTarget(null)}
+        onConfirm={handleCroppedHotspotImage}
       />
     </div>
   );
