@@ -10,6 +10,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { campaignsApi } from '../api/campaigns';
 import { domainsApi, uploadsApi, leadsApi } from '../api/services';
 import { HelpModal } from './HelpModal';
+import { ImageCropper } from './ui/ImageCropper';
 import { OnboardingChecklist } from './OnboardingChecklist';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { HelpTip } from './ui/Tooltip';
@@ -85,6 +86,7 @@ export default function Dashboard() {
   const [submitting, setSubmitting] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [cropFile, setCropFile] = useState<File | null>(null);
   const [creatingDemo, setCreatingDemo] = useState(false);
 
   const [campaignToDelete, setCampaignToDelete] = useState<Campaign | null>(null);
@@ -125,8 +127,9 @@ export default function Dashboard() {
     setIsModalOpen(true);
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
@@ -138,6 +141,11 @@ export default function Dashboard() {
       return;
     }
 
+    setUploadError(null);
+    setCropFile(file);
+  };
+
+  const handleCroppedUpload = async (file: File) => {
     try {
       setSubmitting(true);
       setUploadError(null);
@@ -145,6 +153,7 @@ export default function Dashboard() {
       setNewCampaign((previous) => ({ ...previous, imageUrl: data.url }));
     } catch (err) {
       setUploadError(getErrorMessage(err, 'The image upload failed. Try a smaller file.'));
+      throw err;
     } finally {
       setSubmitting(false);
     }
@@ -702,7 +711,7 @@ export default function Dashboard() {
                           className="hidden"
                         />
                       </div>
-                      <p className="mt-2 text-[11px] font-medium text-slate-400">Wide images (landscape) look best in the viewer.</p>
+                      <p className="mt-2 text-[11px] font-medium text-slate-400">Wide images (landscape) look best — you can crop the image after choosing a file.</p>
                     </div>
                   </div>
 
@@ -724,6 +733,15 @@ export default function Dashboard() {
       </AnimatePresence>
 
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+
+      <ImageCropper
+        open={Boolean(cropFile)}
+        file={cropFile}
+        aspect={16 / 9}
+        title="Crop campaign image"
+        onCancel={() => setCropFile(null)}
+        onConfirm={handleCroppedUpload}
+      />
 
       <ConfirmDialog
         open={Boolean(campaignToDelete)}
