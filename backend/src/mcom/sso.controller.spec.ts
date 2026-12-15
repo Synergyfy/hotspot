@@ -108,10 +108,30 @@ describe('SsoController entitlement gate', () => {
     });
   });
 
-  it('denies non-business accounts in white-label mode', async () => {
+  it('signs in customer accounts in white-label mode', async () => {
     mcomService.exchangeCode.mockResolvedValue({
       ...completion,
-      user: { ...ssoUser, profileType: 'CUSTOMER' },
+      user: { ...ssoUser, profileType: 'CUSTOMER', role: 'CUSTOMER' },
+      entitlement: {
+        access: { hasAccess: true, accessType: 'WHITELABEL' },
+        whitelabel: { enabled: true, granted: true },
+      },
+    });
+    mcomService.jitProvision.mockResolvedValue({
+      ...localUser,
+      role: 'CUSTOMER',
+    } as unknown as Awaited<ReturnType<McomService['jitProvision']>>);
+
+    await expect(complete()).resolves.toMatchObject({
+      token: 'local-jwt',
+      user: { role: 'CUSTOMER' },
+    });
+  });
+
+  it('still denies other non-business accounts in white-label mode', async () => {
+    mcomService.exchangeCode.mockResolvedValue({
+      ...completion,
+      user: { ...ssoUser, profileType: 'AGENT', role: 'AGENT' },
       entitlement: {
         access: { hasAccess: true, accessType: 'WHITELABEL' },
         whitelabel: { enabled: true, granted: true },

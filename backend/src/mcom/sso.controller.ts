@@ -263,16 +263,20 @@ export class SsoController {
       const profileTypeValue = identity?.profileType ?? identity?.role;
       const profileType =
         typeof profileTypeValue === 'string' ? profileTypeValue : undefined;
-      const isBusiness = profileType === 'BUSINESS';
-      const granted =
-        isBusiness &&
-        entitlement.access?.accessType === 'WHITELABEL' &&
-        entitlement.whitelabel.granted === true &&
-        entitlement.whitelabel.roleEligible !== false;
-      if (!granted) {
-        throw new ForbiddenException(
-          isBusiness ? 'WHITELABEL_ACCESS_DENIED' : 'WHITELABEL_BUSINESS_ONLY',
-        );
+      if (profileType !== 'CUSTOMER') {
+        const isBusiness = profileType === 'BUSINESS';
+        const granted =
+          isBusiness &&
+          entitlement.access?.accessType === 'WHITELABEL' &&
+          entitlement.whitelabel.granted === true &&
+          entitlement.whitelabel.roleEligible !== false;
+        if (!granted) {
+          throw new ForbiddenException(
+            isBusiness
+              ? 'WHITELABEL_ACCESS_DENIED'
+              : 'WHITELABEL_BUSINESS_ONLY',
+          );
+        }
       }
     }
 
