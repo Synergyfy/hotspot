@@ -11,12 +11,14 @@ import { campaignsApi } from '../api/campaigns';
 import { domainsApi, uploadsApi, leadsApi } from '../api/services';
 import { HelpModal } from './HelpModal';
 import { OnboardingChecklist } from './OnboardingChecklist';
+import ImageCropModal from './ImageCropModal';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { HelpTip } from './ui/Tooltip';
 import { useToast } from './ui/Toast';
 import { getErrorMessage } from '../lib/errors';
 import { copyToClipboard } from '../lib/clipboard';
 import { onboarding } from '../lib/onboarding';
+import { readImageFile } from '../lib/imageCrop';
 
 const DEMO_IMAGE = '/demo-scene.svg';
 
@@ -85,6 +87,12 @@ export default function Dashboard() {
   const [submitting, setSubmitting] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [pendingCrop, setPendingCrop] = useState<{
+    src: string;
+    file: File;
+    fileName: string;
+    mimeType: string;
+  } | null>(null);
   const [creatingDemo, setCreatingDemo] = useState(false);
 
   const [campaignToDelete, setCampaignToDelete] = useState<Campaign | null>(null);
@@ -125,8 +133,23 @@ export default function Dashboard() {
     setIsModalOpen(true);
   };
 
+  const uploadCampaignImage = async (file: File) => {
+    try {
+      setSubmitting(true);
+      setUploadError(null);
+      const { data } = await uploadsApi.upload(file);
+      setNewCampaign((previous) => ({ ...previous, imageUrl: data.url }));
+    } catch (err) {
+      setUploadError(getErrorMessage(err, 'The image upload failed. Try a smaller file.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    input.value = '';
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
@@ -139,15 +162,23 @@ export default function Dashboard() {
     }
 
     try {
-      setSubmitting(true);
       setUploadError(null);
-      const { data } = await uploadsApi.upload(file);
-      setNewCampaign((previous) => ({ ...previous, imageUrl: data.url }));
+      const src = await readImageFile(file);
+      setPendingCrop({ src, file, fileName: file.name, mimeType: file.type });
     } catch (err) {
-      setUploadError(getErrorMessage(err, 'The image upload failed. Try a smaller file.'));
-    } finally {
-      setSubmitting(false);
+      setUploadError(getErrorMessage(err, 'We could not read that image. Please try another file.'));
     }
+  };
+
+  const handleCropApply = async (file: File) => {
+    setPendingCrop(null);
+    await uploadCampaignImage(file);
+  };
+
+  const handleCropSkip = async () => {
+    const file = pendingCrop?.file;
+    setPendingCrop(null);
+    if (file) await uploadCampaignImage(file);
   };
 
   const handleCreateCampaign = async (e: React.FormEvent) => {
@@ -722,6 +753,18 @@ export default function Dashboard() {
           </div>
         )}
       </AnimatePresence>
+
+      <ImageCropModal
+        open={Boolean(pendingCrop)}
+        imageSrc={pendingCrop?.src || ''}
+        aspect={16 / 9}
+        title="Crop campaign image"
+        fileName={pendingCrop?.fileName || 'campaign-image'}
+        mimeType={pendingCrop?.mimeType}
+        onCancel={() => setPendingCrop(null)}
+        onApply={handleCropApply}
+        onSkip={handleCropSkip}
+      />
 
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
 

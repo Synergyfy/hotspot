@@ -22,7 +22,9 @@ import { HelpTip } from './ui/Tooltip';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { StepIndicator } from './ui/StepIndicator';
 import { PublishModal } from './PublishModal';
+import ImageCropModal from './ImageCropModal';
 import { getErrorMessage } from '../lib/errors';
+import { readImageFile } from '../lib/imageCrop';
 
 const ICON_LIBRARY = [
   { name: 'Info', icon: Info },
@@ -89,6 +91,18 @@ function buildSnapshot(campaign: Campaign | null, hotspots: Hotspot[], filters: 
   });
 }
 
+interface PendingCrop {
+  src: string;
+  file: File;
+  fileName: string;
+  mimeType: string;
+  aspect: number;
+  title: string;
+  target:
+    | { kind: 'hotspotImage'; hotspotId: string | number }
+    | { kind: 'additionalImage'; hotspotId: string | number };
+}
+
 export default function CampaignEditor() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -113,6 +127,7 @@ export default function CampaignEditor() {
   const [hintDismissed, setHintDismissed] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
   const [hotspotToDelete, setHotspotToDelete] = useState<Hotspot | null>(null);
+  const [pendingCrop, setPendingCrop] = useState<PendingCrop | null>(null);
   const [stagePos, setStagePos] = useState({ x: 0, y: 0 });
   const stageRef = useRef<any>(null);
   const imageRef = useRef<any>(null);
@@ -374,9 +389,11 @@ export default function CampaignEditor() {
     return Boolean(saved);
   };
 
-  const handleFileChange = async (hid: string | number, field: 'imageUrl' | 'videoUrl', e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const uploadHotspotMedia = async (
+    hid: string | number,
+    field: 'imageUrl' | 'videoUrl',
+    file: File,
+  ) => {
     try {
       setSaving(true);
       const { data } = await uploadsApi.upload(file);
@@ -387,6 +404,100 @@ export default function CampaignEditor() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const uploadAdditionalHotspotImage = async (hid: string | number, file: File) => {
+    try {
+      setSaving(true);
+      const { data } = await uploadsApi.upload(file);
+      setHotspots((previous) =>
+        previous.map((hotspot) =>
+          hotspot.id === hid
+            ? { ...hotspot, additionalImages: [...(hotspot.additionalImages || []), data.url] }
+            : hotspot,
+        ),
+      );
+      toast.success('Photo uploaded', 'Remember to save or publish to keep it.');
+    } catch (err) {
+      toast.error('Upload failed', getErrorMessage(err, 'Try a smaller file instead.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleFileChange = async (hid: string | number, field: 'imageUrl' | 'videoUrl', e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+
+    if (field === 'imageUrl') {
+      try {
+        const src = await readImageFile(file);
+        const hotspot = hotspots.find((item) => item.id === hid);
+        const isProduct = hotspot?.type === 'product';
+        setPendingCrop({
+          src,
+          file,
+          fileName: file.name,
+          mimeType: file.type,
+          aspect: isProduct ? 1 : 16 / 9,
+          title: isProduct ? 'Crop product image' : 'Crop image',
+          target: { kind: 'hotspotImage', hotspotId: hid },
+        });
+      } catch (err) {
+        toast.error('Could not read image', getErrorMessage(err, 'Please try another file.'));
+      }
+      return;
+    }
+
+    await uploadHotspotMedia(hid, field, file);
+  };
+
+  const handleAdditionalImagePick = async (hid: string | number) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.onchange = async (event: Event) => {
+      const target = event.target as HTMLInputElement;
+      const file = target.files?.[0];
+      if (!file) return;
+      try {
+        const src = await readImageFile(file);
+        setPendingCrop({
+          src,
+          file,
+          fileName: file.name,
+          mimeType: file.type,
+          aspect: 1,
+          title: 'Crop product photo',
+          target: { kind: 'additionalImage', hotspotId: hid },
+        });
+      } catch (err) {
+        toast.error('Could not read image', getErrorMessage(err, 'Please try another file.'));
+      }
+    };
+    input.click();
+  };
+
+  const submitPendingCrop = async (file: File) => {
+    const pending = pendingCrop;
+    setPendingCrop(null);
+    if (!pending) return;
+    if (pending.target.kind === 'hotspotImage') {
+      await uploadHotspotMedia(pending.target.hotspotId, 'imageUrl', file);
+    } else {
+      await uploadAdditionalHotspotImage(pending.target.hotspotId, file);
+    }
+  };
+
+  const handleCropApply = async (file: File) => {
+    await submitPendingCrop(file);
+  };
+
+  const handleCropSkip = async () => {
+    if (!pendingCrop) return;
+    await submitPendingCrop(pendingCrop.file);
   };
 
   const handleSaveAndPreview = async () => {
@@ -813,23 +924,7 @@ export default function CampaignEditor() {
                                 </button>
                               </div>
                             ))}
-                            <button onClick={() => {
-                              const input = document.createElement('input');
-                              input.type = 'file';
-                              input.accept = 'image/*';
-                              input.onchange = (e: any) => {
-                                const file = e.target.files?.[0];
-                                if (file) {
-                                  const reader = new FileReader();
-                                  reader.onloadend = () => {
-                                    const images = [...(selectedHotspot.additionalImages || []), reader.result as string];
-                                    updateHotspot(selectedHotspot.id, { additionalImages: images });
-                                  };
-                                  reader.readAsDataURL(file);
-                                }
-                              };
-                              input.click();
-                            }} className="aspect-square border-2 border-dashed border-slate-200 rounded-xl flex items-center justify-center text-slate-300 hover:border-blue-400 hover:text-blue-400 transition-all">
+                            <button onClick={() => handleAdditionalImagePick(selectedHotspot.id)} className="aspect-square border-2 border-dashed border-slate-200 rounded-xl flex items-center justify-center text-slate-300 hover:border-blue-400 hover:text-blue-400 transition-all">
                               <Plus className="w-4 h-4" />
                             </button>
                           </div>
@@ -1016,6 +1111,18 @@ export default function CampaignEditor() {
         onClose={() => setPublishOpen(false)}
         campaignId={id || ''}
         campaignName={campaign?.name || 'Your campaign'}
+      />
+
+      <ImageCropModal
+        open={Boolean(pendingCrop)}
+        imageSrc={pendingCrop?.src || ''}
+        aspect={pendingCrop?.aspect || 16 / 9}
+        title={pendingCrop?.title || 'Crop image'}
+        fileName={pendingCrop?.fileName || 'image'}
+        mimeType={pendingCrop?.mimeType}
+        onCancel={() => setPendingCrop(null)}
+        onApply={handleCropApply}
+        onSkip={handleCropSkip}
       />
 
       <ConfirmDialog
@@ -1497,21 +1604,59 @@ function ToggleField({ label, checked, onChange }: any) {
 
 function SettingsPanel({ campaign, setCampaign }: any) {
   const toast = useToast();
+  const [pendingCrop, setPendingCrop] = useState<{
+    src: string;
+    file: File;
+    fileName: string;
+    mimeType: string;
+  } | null>(null);
 
-  const handleFileUpload = async (field: 'watermarkUrl' | 'soundUrl', e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file && campaign) {
-      try {
-        const { data } = await uploadsApi.upload(file);
-        setCampaign({ ...campaign, [field]: data.url });
-        toast.success(field === 'watermarkUrl' ? 'Watermark added' : 'Sound added', 'Save the draft to keep this change.');
-      } catch (err) {
-        toast.error('Upload failed', getErrorMessage(err, 'Try a smaller file and make sure it is the right type.'));
-      }
+  const uploadSettingFile = async (field: 'watermarkUrl' | 'soundUrl', file: File) => {
+    if (!campaign) return;
+    try {
+      const { data } = await uploadsApi.upload(file);
+      setCampaign({ ...campaign, [field]: data.url });
+      toast.success(field === 'watermarkUrl' ? 'Watermark added' : 'Sound added', 'Save the draft to keep this change.');
+    } catch (err) {
+      toast.error('Upload failed', getErrorMessage(err, 'Try a smaller file and make sure it is the right type.'));
     }
   };
 
+  const handleFileUpload = async (
+    field: 'watermarkUrl' | 'soundUrl',
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || !campaign) return;
+
+    if (field === 'watermarkUrl') {
+      try {
+        const src = await readImageFile(file);
+        setPendingCrop({ src, file, fileName: file.name, mimeType: file.type });
+      } catch (err) {
+        toast.error('Could not read image', getErrorMessage(err, 'Please try another file.'));
+      }
+      return;
+    }
+
+    await uploadSettingFile(field, file);
+  };
+
+  const submitWatermarkCrop = async (file: File) => {
+    setPendingCrop(null);
+    await uploadSettingFile('watermarkUrl', file);
+  };
+
+  const skipWatermarkCrop = async () => {
+    const file = pendingCrop?.file;
+    setPendingCrop(null);
+    if (file) await uploadSettingFile('watermarkUrl', file);
+  };
+
   return (
+    <>
     <div className="space-y-8">
       <div className="rounded-2xl border border-blue-100 bg-blue-50/60 p-4">
         <p className="text-[10px] font-black uppercase tracking-widest text-blue-700">Brand extras</p>
@@ -1545,5 +1690,17 @@ function SettingsPanel({ campaign, setCampaign }: any) {
         <div className="mt-2 text-[10px] text-slate-400 font-medium">Plays when hotspots are opened.</div>
       </div>
     </div>
+    <ImageCropModal
+      open={Boolean(pendingCrop)}
+      imageSrc={pendingCrop?.src || ''}
+      aspect={1}
+      title="Crop watermark"
+      fileName={pendingCrop?.fileName || 'watermark'}
+      mimeType={pendingCrop?.mimeType}
+      onCancel={() => setPendingCrop(null)}
+      onApply={submitWatermarkCrop}
+      onSkip={skipWatermarkCrop}
+    />
+    </>
   );
 }
